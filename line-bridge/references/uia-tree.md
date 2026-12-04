@@ -110,7 +110,9 @@ who sent it. Only the name does.
 | Outgoing, not yet read | `1, 9:47 AM` |
 | Reply (outgoing, unread) | `A reply to 蕭炎's message. 蕭炎's original message: 你在讀訊息的時候會搶滑鼠嗎. Reply: 我回對方., 10:23 PM, ` |
 | Reply to a message since unsent | `A reply to 's message. 's original message: . Reply: 1., 8:21 PM, ` |
+| Incoming reply | `A reply from 蕭炎 to 王小明's message. 王小明's original message: 在嗎. Reply: 在., 10:40 PM` |
 | Photo | `蕭炎, Photos, 10:31 PM` |
+| Call | `Missed call, 12:49 AM`, `Canceled, 12:37 AM`: no sender, though both were the contact's |
 | Sticker | `, 10:24 PM` (outgoing; no text at all) |
 | Date separator | `December 4, 2026` |
 | Unsent message | `Message unsent. How to unsend discreetly` |
@@ -127,6 +129,7 @@ In a group (an OpenChat with 518 members, about 1000 items loaded):
 | The user's own message | `1, 11:53 PM` (no sender) |
 | ... once read, in a group of 4 | `週末見, 7:51 PM, Read 2` (how many have read it) |
 | The user's own sticker / photo | `, 7:57 PM, Read 2` / `Photos, 11:09 PM` |
+| The user's own reply | `A reply to Frank's message. Frank's original message: . Reply: ?., 12:44 AM, ` |
 | System | `Cat unsent a message.`, `Gina joined the chat.`, `Eve was banned from the OpenChat by Hank.` |
 
 - Every one of 739 plain messages carried a sender field, and all 247 replies were
@@ -161,23 +164,30 @@ name: the user's own display name appears there, not "you".
   Texts that `line_uia.py` itself sent in the last hour are logged
   (`%TEMP%\line_uia_sent.json`), and `read` / `watch` turn such an item back into
   an outgoing one (`mark_own`). Texts the user typed themselves still misread
-  until read. Not seen yet: the user's own reply in a group (assumed `A reply
-  to`, as in 1:1).
+  until read. The user's own reply in a group is `A reply to`, as in 1:1.
 - A member nickname containing `, ` would be split wrongly.
 - An outgoing message whose text begins with `<contact>, ` would read as incoming,
   and a typed `Photos` reads as a photo.
-- **An incoming reply in a 1:1 chat has not been seen.** Both
-  `A reply from 蕭炎 to ...` and `蕭炎, A reply to ...` are handled.
+- **An incoming reply in a 1:1 chat** is `A reply from <contact> to ...`, as in
+  groups (seen on 2026-12-05). `<contact>, A reply to ...` is handled too.
+- **Calls carry no sender field**, whichever side made them. A `Missed call`
+  and a `Canceled` both sat on the contact's side in a capture, with the
+  contact's picture. `parse_item` gives `dir: unknown`; only `shot` tells. A
+  typed message reading exactly `Canceled` or `Missed call`, with no sender,
+  reads as a call.
 - Times only: the date comes from the last separator above (`with_dates`).
 - English UI strings (`Read`, `A reply to`, `Photos`, month names). A Chinese UI
   would need new patterns.
-- **Not tested yet:** videos, files, calls, links with previews, locations.
+- **Not seen yet:** videos, files, answered calls, links with previews,
+  locations. (A 1:1 chat with 842 items from four days held none.)
 
 ## Not exposed
 
 - **Reactions** (likes and other emoji): no item's name changes when one is added.
 - **Which sticker it is**, and what a photo shows: use `line_uia.py shot`, which
   saves a picture of one item.
+- **Who made a call**: the call item has no sender field. In a `shot`, the
+  contact's side is left, with their picture.
 - **Message ids**: new messages are found by matching the last 1-3 known names.
   Two identical messages sent in the same minute look like one.
 
@@ -193,6 +203,11 @@ four bursts of ten notches only reached the top, and the load came after that.
 scrolling until the first item is at the top of the view and the count has stayed
 the same for three seconds, then scrolls back down. Loaded items stay in the
 tree, above the view, with negative coordinates.
+
+`shot` brings an item into view the same way, from any distance. It measures how
+far one notch moved the item and sends the rest in proportion: an item about
+58,000 px up (491 items back) was reached, captured, and the view returned to
+the bottom in 35 s.
 
 ## Focus: what activates a window
 

@@ -58,7 +58,8 @@ class ParseItem(unittest.TestCase):
         self.assertEqual((m['reply_to']['sender'], m['text']), ('王小明', '我回我自己'))
 
     def test_incoming_reply_forms(self):
-        # Not seen in a 1:1 chat yet; both shapes LINE might use are handled.
+        # Seen in a 1:1 chat: "A reply from <contact> to ...", as in groups. The
+        # "<contact>, A reply to ..." shape is handled too, in case LINE changes.
         for raw in ("A reply from 蕭炎 to 王小明's message. 王小明's original message: 在嗎. Reply: 在., 10:40 PM",
                     "蕭炎, A reply to 王小明's message. 王小明's original message: 在嗎. Reply: 在., 10:40 PM"):
             m = self.p(raw)
@@ -72,6 +73,17 @@ class ParseItem(unittest.TestCase):
     def test_sticker_outgoing(self):
         m = L.parse_item(', 10:24 PM', 'HY')
         self.assertEqual((m['dir'], m['text'], m['media']), ('out', '', 'sticker'))
+
+    def test_calls_have_no_direction(self):
+        # A missed call from the contact had no sender field: who called is unknown.
+        for raw, text in (('Missed call, 12:49 AM', 'Missed call'), ('Canceled, 12:37 AM', 'Canceled')):
+            m = self.p(raw)
+            self.assertEqual((m['dir'], m['sender'], m['text'], m['media']), ('unknown', None, text, 'call'))
+        self.assertNotIn('media', self.p('蕭炎, Canceled, 12:37 AM, '))
+
+    def test_markdown_call(self):
+        md = L.to_markdown(CHAT, [self.p('Missed call, 12:49 AM')])
+        self.assertIn('| 12:49 AM | ？ | *（通話：Missed call）* |  |', md)
 
     def test_date_and_system(self):
         self.assertEqual(self.p('December 4, 2026')['kind'], 'date')
@@ -126,6 +138,14 @@ class GroupItems(unittest.TestCase):
         for raw in ('Cat unsent a message.', 'Gina ⠀ joined the chat.',
                     'Eve was banned from the OpenChat by Hank.'):
             self.assertEqual(self.g(raw)['kind'], 'system')
+
+    def test_own_reply_in_group(self):
+        # Seen: the user's own reply in a group says "A reply to", with no sender.
+        m = self.g("A reply to Frank's message. Frank's original message: . Reply: ?., 12:44 AM, ")
+        self.assertEqual((m['dir'], m['text'], m['reply_to']), ('out', '?', {'sender': 'Frank', 'text': ''}))
+
+    def test_call_in_group(self):
+        self.assertEqual(self.g('Missed call, 9:00 PM')['media'], 'call')
 
     def test_no_sender_field_is_taken_as_outgoing(self):
         self.assertEqual(self.g('收到, 6:10 PM')['dir'], 'out')

@@ -33,6 +33,10 @@ Keep them in the scratchpad, never in a repository.
 - LINE must be running and logged in, with its windows open. Minimized, on
   another monitor or on another virtual desktop is fine. **Closed to the tray** is
   not: hidden windows cannot be read, so ask the user to open LINE.
+- The user does not need to be at the screen. With their session disconnected
+  (switched away), reading, sending and `shot` all worked. During a lock, one
+  send failed safely: nothing typed reached the box, so nothing was sent
+  (`references/gotchas.md`, Away from the screen).
 - The formats assume LINE's English UI (`Read`, `Photos`, English dates). If
   `read` puts every message in `system`, the UI language or LINE's format
   changed: run `tree NAME` and compare with `references/uia-tree.md`.
@@ -85,6 +89,10 @@ A message from `read` looks like this:
 - **Media:** a photo reads as `Photos`, and a sticker as an empty text
   (`media: sticker`). To see one, run `shot` on that item and look at the PNG.
   It is cropped to the visible chat area, so a tall photo shows its top part.
+- **Calls** read as `Missed call` or `Canceled` (`media: call`) with **no
+  sender on either side**, so `dir` is `unknown`. Who called shows only in a
+  `shot`: the contact's side is left, with their picture; the user's is right.
+  Videos and files have not been seen yet.
 - **Not exposed: reactions** (likes and other emoji), and which sticker it is.
   Say so when it matters, rather than guessing.
 - **Groups:** members' messages, replies, stickers and photos were verified on an
@@ -178,7 +186,9 @@ rounds, or repeats itself, it may be another bot: pause and ask the user.
 2. **Events:**
    - `watching`: one per chat at the start. Messages already there are not reported.
    - `message`: a new incoming message. `catchup: true` marks one that arrived
-     while no watch was running, recovered from the state file.
+     while no watch was running, recovered from the state file. A call
+     (`media: call`, `dir: unknown`) is reported too, whoever made it. Tell the
+     user about it; it is not a message to answer.
    - `error` / `back`: a chat window was closed, then came back. Reported once
      each. With `--reopen`, the watch reopens the window itself, which raises it;
      only with the user's agreement.

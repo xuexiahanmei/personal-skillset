@@ -277,6 +277,7 @@ def added_since(win, old_keys):
 #   reply, 1:1      "A reply to X's message. X's original message: Y. Reply: Z., <time>"
 #   reply, group    "A reply from S to X's message. X's original message: Y. Reply: Z., <time>"
 #   photo           "<sender>, Photos, <time>"      sticker: "<sender>, , <time>" (empty text)
+#   call            "Missed call, <time>", "Canceled, <time>" - no sender, whoever called
 #   date separator  "October 1, 2026"
 #   system          "Message unsent. ...", "Unread messages below", "<who> unsent a message.",
 #                   "<who> joined the chat.", "<who> was banned from the OpenChat by <who>"
@@ -295,6 +296,10 @@ def clean_text(s):
     """Quoted text carries LINE emoji as raw <img ... alt="(funny Moon)"> tags: keep the alt."""
     return STICON_RE.sub(r'\1', s)
 
+
+# Call items carry no sender field on either side, so who called is not in the tree
+# ("Missed call" from the contact sat on their side). `shot` shows it.
+CALL_TEXTS = ('Missed call', 'Canceled')
 
 REPLY_RE = re.compile(r"^A reply (?:from (?P<sender>.*?) )?to (?P<who>.*?)'s message\. "
                       r"(?P=who)'s original message: (?P<orig>.*)\. Reply: (?P<text>.*)\.$", re.S)
@@ -339,6 +344,9 @@ def parse_item(raw, chat, group=False):
         msg['reply_to'] = {'sender': r.group('who'), 'text': clean_text(r.group('orig'))}
         sender, body = r.group('sender') or sender, r.group('text')
     body = clean_text(body)
+    if body in CALL_TEXTS and sender is None and not status and 'reply_to' not in msg:
+        msg.update(dir='unknown', sender=None, text=body, media='call')
+        return msg
     if sender is not None and not status:
         msg['dir'], msg['sender'] = 'in', sender
     else:
@@ -430,8 +438,9 @@ def to_markdown(chat, msgs):
         elif m['kind'] == 'system':
             out.append(f'| | | *{_md_cell(m["text"])}* | |')
         else:
-            who = '我' if m['dir'] == 'out' else m['sender']
-            text = {'sticker': '*（貼圖）*', 'photo': '*（照片）*'}.get(m.get('media')) or _md_cell(m['text'])
+            who = {'out': '我', 'unknown': '？'}.get(m['dir']) or m['sender']
+            text = {'sticker': '*（貼圖）*', 'photo': '*（照片）*',
+                    'call': f'*（通話：{_md_cell(m["text"])}）*'}.get(m.get('media')) or _md_cell(m['text'])
             if 'reply_to' in m:
                 q = m['reply_to']
                 quoted = _md_cell(q['text']) if q['text'] else '*（照片、貼圖或已收回）*'
@@ -592,10 +601,6 @@ def _at_top(lst, items):
     return bool(items) and items[0].BoundingRectangle.top >= lst.BoundingRectangle.top - 2
 
 
-def _at_bottom(lst, items):
-    return bool(items) and items[-1].BoundingRectangle.bottom <= lst.BoundingRectangle.bottom + 2
-
-
 def load_history(win, timeout=180, settle=3):
     """Scroll up until the top is reached and no more items arrive; then back down."""
     lst = message_list(win)
@@ -616,12 +621,45 @@ def load_history(win, timeout=180, settle=3):
     return {'items': count, 'complete': complete}
 
 
+def scroll_to(win, lst, item, bottom=False, timeout=60):
+    """Scroll the list until `item` is in view; with `bottom`, until its bottom is.
+
+    An item taller than the view shows its top. The wheel step is measured as it
+    goes, so an item thousands of pixels away is reached in a few bursts.
+    """
+    deadline = time.time() + timeout
+    per, sent, last_top, last_dir, flips = 0.0, 0, None, 0, 0
+    while time.time() < deadline:
+        view, r = lst.BoundingRectangle, item.BoundingRectangle
+        if last_top is not None:
+            if r.top == last_top:                           # did not move: an end of the list
+                return
+            per = abs(r.top - last_top) / sent
+        if bottom:
+            if r.bottom <= view.bottom + 2:
+                return
+            d, gap = -1, r.bottom - view.bottom
+        elif r.top < view.top:
+            d, gap = 1, view.top - r.top
+        elif r.bottom > view.bottom and r.height() <= view.height():
+            d, gap = -1, r.bottom - view.bottom
+        else:
+            return
+        if last_dir and d != last_dir and sent == 1:
+            flips += 1
+            if flips >= 2:                                  # one notch overshoots both ways
+                return
+        sent = max(1, min(80, int(gap * 0.9 / per))) if per else 1
+        post_wheel(win, lst, d * sent)
+        last_dir, last_top = d, r.top
+        time.sleep(0.25)
+
+
 def scroll_to_bottom(win, timeout=60):
     lst = message_list(win)
-    deadline = time.time() + timeout
-    while time.time() < deadline and not _at_bottom(lst, lst.GetChildren()):
-        post_wheel(win, lst, -15)
-        time.sleep(0.3)
+    last = lst.GetLastChildControl()
+    if last:
+        scroll_to(win, lst, last, bottom=True, timeout=timeout)
 
 
 # ---------------------------------------------------------------- capture
@@ -677,35 +715,15 @@ def write_png(path, bgra, width, box):
                 + chunk(b'IEND', b''))
 
 
-def shot_item(win, index, path, timeout=20):
+def shot_item(win, index, path, timeout=60):
     """Save a picture of message item `index`, scrolling it into view first."""
     lst = message_list(win)
-    count = len(lst.GetChildren())
-    if not -count <= index < count:
-        raise LineError(f'no item {index}: the chat window holds {count} items')
-    deadline = time.time() + timeout
-    last_dir, flips, last_top = 0, 0, None
-    while time.time() < deadline:
-        item, view = lst.GetChildren()[index], lst.BoundingRectangle
-        r = item.BoundingRectangle
-        if r.top == last_top:                                   # the last scroll did not move it
-            break
-        if r.top < view.top:                                    # bring its top into view
-            d = 1
-        elif r.height() <= view.height() and r.bottom > view.bottom:
-            d = -1                                              # it fits: show all of it
-        else:
-            break
-        if last_dir and d != last_dir:
-            flips += 1
-            if flips >= 2:                                      # a notch overshoots both ways
-                break
-        last_dir, last_top = d, r.top
-        far = r.bottom < view.top or r.top > view.bottom
-        post_wheel(win, lst, d * (3 if far else 1))
-        time.sleep(0.3)
-    item, view = lst.GetChildren()[index], lst.BoundingRectangle
-    r = item.BoundingRectangle
+    items = lst.GetChildren()
+    if not -len(items) <= index < len(items):
+        raise LineError(f'no item {index}: the chat window holds {len(items)} items')
+    item = items[index]
+    scroll_to(win, lst, item, timeout=timeout)
+    view, r = lst.BoundingRectangle, item.BoundingRectangle
     (wx, wy, ww, wh), bgra = capture_window(win.NativeWindowHandle)
     scroll_to_bottom(win)
     top, bottom = max(r.top, view.top), min(r.bottom, view.bottom)
@@ -804,7 +822,7 @@ def cmd_watch(args):
         sent = recently_sent(name) if raws else set()
         for raw in raws:
             msg = mark_own(parse_item(raw, name, groups[name]), sent)
-            if msg.get('dir') == 'in' or args.all:
+            if msg.get('dir') == 'in' or msg.get('media') == 'call' or args.all:
                 msg.pop('raw')
                 emit({'event': 'message', 'chat': name, **extra, **msg})
 

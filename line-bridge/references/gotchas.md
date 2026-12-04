@@ -1,235 +1,172 @@
 # Gotchas
 
-Every item here was hit for real. Grouped by where it bites.
+Every item here was hit for real. The tree layout, the message formats and the
+focus measurements are in `uia-tree.md`.
 
 ## Contents
 
-- [Sending (desktop app)](#sending-desktop-app)
-- [Finding and opening chats](#finding-and-opening-chats)
-- [Window handling](#window-handling)
+- [Focus and the user's desktop](#focus-and-the-users-desktop)
+- [Sending](#sending)
+- [Opening and finding chats](#opening-and-finding-chats)
+- [Watching](#watching)
+- [Reading](#reading)
 - [Locked session](#locked-session)
-- [DevTools bridge](#devtools-bridge)
 - [Encoding](#encoding)
 - [Coordinates and DPI](#coordinates-and-dpi)
 
-## Sending (desktop app)
+## Focus and the user's desktop
 
-The desktop app is the fallback; sending from the Chrome extension is in
-`extension-dom.md`, and its traps are under DevTools bridge below.
+**`ValuePattern.SetValue` on the message box activates the chat window.** On
+2026-12-04 it pulled the user from their virtual desktop to the one LINE was on.
+Later, with LINE on their second monitor, their typing went into LINE. A box
+holding stray keystrokes is one Enter away from sending them. Type with posted
+`WM_CHAR` only; `line_uia.py` never calls `SetValue` or `SetFocus`.
 
-**Escape closes the pop-out chat window when nothing is open to dismiss.**
-Escape was once sent "just in case" before Enter. No popup was open, so Escape
-closed the window, the Enter went to a dead handle, and nothing was sent - while
-the script printed "sent". Only press Escape (`Close-LineStickerSuggestion`) when a
-compose screenshot shows the sticker-suggestion panel.
+**Test any new input step for focus before relying on it.** Read
+`GetForegroundWindow` and the cursor position before and after, starting with
+the user's own window in front. A step that starts with LINE already in front
+proves nothing. One test went wrong exactly that way: the step before it had
+already activated LINE.
+
+**The user works on two monitors** with LINE on the one they are not using, and
+may move LINE to another virtual desktop. Both are fine for reading and sending.
+Closing LINE to the tray is not: hidden windows cannot be read at all.
+
+**A posted click on a chat-list filter tab activated LINE's main window.**
+Clicks on the message box and the search box were quiet, so "posted means
+quiet" holds only for targets already measured. Do not click tabs, menus or
+buttons in LINE without measuring first. If a step needs one, ask the user to do
+it.
+
+**Backspace did not erase text that `SetValue` had put in the box**, because the
+caret sat before the text. `erase_box` presses End first.
+
+## Sending
 
 **Typing a greeting can open the sticker-suggestion panel.** Words like 你好 make
-LINE pop up matching stickers over the conversation, and the typed text renders
-highlighted. Enter in that state may send a sticker instead of the text. When the
-compose screenshot shows the panel, dismiss it, screenshot again, then send.
+LINE offer matching stickers. Enter in that state may send a sticker instead of
+the text. `commit` then reports `ok: false` / `unconfirmed`, because no bubble
+with the text appears. Read the chat before trying again. (`你好～照片看起來好好吃`
+went through normally on 2026-12-04.)
 
-**Never report a send without looking.** Posting Enter proves nothing. Take a
-`Save-ComposeShot` afterwards: the new bubble must be there and the input box empty.
+**Escape closes the pop-out chat window when nothing is open to dismiss.** In the
+old PowerShell flow, Escape sent "just in case" before Enter closed the window,
+and the send silently went nowhere. Never post Escape unless a capture shows a
+popup to dismiss.
+
+**Never report a send without the bubble.** Posting Enter proves nothing. `commit`
+waits for a new outgoing item with exactly the text, and for an empty box.
 
 **Newlines cannot be typed.** LINE sends on Enter and inserts a newline on
-Shift+Enter. `PostMessage` cannot carry the Shift state (Qt reads modifiers with
-`GetKeyState`, which posted messages do not update), and `WM_CHAR 0x0A` is silently
-swallowed - `AAA<LF>BBB` arrives as `AAABBB`. Send each line as its own message and
-tell the user the bubbles will be separate.
+Shift+Enter. A posted message cannot carry the Shift state, because Qt reads it
+with `GetKeyState`, and `WM_CHAR 0x0A` is swallowed. Send each line as its own
+message, and say the bubbles will be separate.
 
-**Opening a chat marks its messages read.** Mention it before opening a chat whose
-unread badge the user may want to keep.
+**Unsend and Delete need confirmation dialogs**, which close when their window
+loses activation, and right-click menus need the window active. That cannot be
+done without taking focus. Ask the user to do it.
 
-**Unsend and Delete need a confirmation dialog**, and a modal LINE dialog closes the
-moment its window is deactivated. Every PowerShell tool call is a separate process,
-so the whole right-click -> Unsend -> confirm sequence has to run inside a single
-call. Right-click menus also need the window active, which `SetForegroundWindow`
-does not reliably grant - treat unsend as best-effort and prefer asking the user.
+## Opening and finding chats
 
-## Finding and opening chats
+**Opening a chat marks its messages read, and LINE raises the new window.** Say so
+before opening a chat whose unread badge the user may want to keep. Open the
+chats a task needs once, at the start, and keep their windows open.
 
-**The main window cannot show a conversation.** It snaps back to a narrow,
-chat-list-only layout within a second of being widened or maximized, and clicking
-its expand chevron does not stick. Always pop the chat out (`Open-LineChat` /
-`Open-LineChatByName`) and work in that window.
+**A chat missing from the chat list usually means a filter tab is on.** With
+"Groups" selected, the list held 30 groups and nothing else, so neither HY nor an
+OpenChat could be found (2026-12-04). UIA does not say which tab is selected,
+and clicking one takes focus: ask the user to select "All". The search box does
+not find OpenChats at all.
 
-**The first search result is usually - not always - the exact-name chat.** Groups
-whose names contain the search text, or message hits, can come first. When the name
-is short or common, run `Find-LineChat -PreviewPath` and look before opening.
+**The main window cannot show a conversation.** It snaps back to a narrow layout
+with only the chat list. Every conversation is read from its pop-out.
 
-**A freshly opened pop-out needs a moment.** Poll for the new window rather than
-sleeping once; LINE can take a few seconds to create it and set its title.
+**Pop-out windows do not survive.** When the user closes one, its handle is dead.
+`line_uia.py` looks windows up again on every call. Do not cache handles in your
+own code.
 
-**LINE raises a newly opened pop-out to the front.** That is LINE's behavior, not
-the script's. Everything after opening is quiet.
+**A chat whose header has no call button** usually means the other person is not
+a mutual friend: they added the user, or the user has not added them back. Useful
+context before answering an unfamiliar sender.
 
-**A chat with no call button in its header** usually means the other person is not
-a mutual friend (they added you, or you have not added them back). Useful context
-when deciding how to answer an unfamiliar sender.
+## Watching
 
-## Window handling
+**`watch` reports only incoming messages.** Messages the user sends from their
+phone count as outgoing and are not reported (`--all` adds them). This is by
+design, but it can look like the watch missed something.
 
-**`MainWindowHandle` drifts.** Windows repoints the process's main window at
-whichever LINE window was last activated, so after a pop-out has been used it no
-longer means "the chat list". `Get-LineMainWindow` finds the list by its title.
+**A Monitor lives 30 minutes at most.** Run `watch --minutes 29 --state FILE` and
+start it again on expiry. The state file holds the last few message names of each
+chat, so the next run reports what arrived in between (`catchup: true`). Without
+`--state`, those messages are silently skipped. The file holds message text: keep
+it in the scratchpad.
 
-**A minimized window's rect collapses to about 158x26**, so size filters that
-ignore small windows also hide the minimized chat list. `Get-LineWindows` lets
-iconic windows through.
+**An own message containing `, ` looks like someone else's.** Own messages carry
+no sender, so `測試, 含逗號` in a group parses as "測試" saying "含逗號". A watch
+would report it as incoming, and an auto-reply could answer itself. `send` logs
+what it sent, and `watch` / `read` match against that log for an hour. Verified
+on 2026-12-05: a comma message sent during a watch was not reported. Text the
+user types on their phone is not in the log.
 
-**Popup menus and dialogs are separate untitled top-level windows.** They do not
-show up in `Get-LineWindows`; find them by diffing the visible windows before and
-after (`Find-LinePopup`).
+**A closed chat window is reported once** (`error`), then `back` when it returns.
+`--reopen` reopens it, which raises the window: only with the user's agreement.
 
-**`EnumWindows` callbacks run in their own PowerShell scope.** `$list += $x` inside
-one only changes a local copy and the list comes back empty. Accumulate into an
-`ArrayList`.
+**Reading the whole list on every poll gets slow.** Each name costs about 2 ms
+(measured on 32 items), so with 1000 items of an OpenChat loaded, one read would
+take about 2 s, longer than the 1.5 s poll. `watch` and `send` read only the
+last 30 items, and fall back to the whole list after a burst. Use `read_tail` in
+new polling code too.
 
-**Pop-out windows do not survive.** If the user closes one, its handle is dead;
-look windows up again instead of caching handles across calls.
+## Reading
+
+**A wheel aimed near the top of the list can hit a banner.** An OpenChat's
+notice image covers the top of its message list. A wheel posted 60 px below the
+list's top landed on it, and `load` scrolled nothing for 60 s. `post_wheel` now
+aims at the middle-left of the list.
+
+**Names contain newlines.** Multi-line messages keep their `\n`. A dump written
+one name per line was split into fragments, and they looked like messages with no
+sender. Save names as JSON.
 
 ## Locked session
 
-When the Windows session is locked the foreground window belongs to `LockApp`
-("Windows 預設鎖定畫面" on a zh-TW system). Measured behavior:
-
-| Mechanism | Locked |
-| --- | --- |
-| `PrintWindow` capture | works |
-| `PostMessage` input to LINE (Qt) | works |
-| `SetForegroundWindow`, `AttachThreadInput` | fail |
-| `SendKeys`, real mouse, the DevTools bridge | cannot work |
-
-`Test-SessionLocked` checks this. Several "the paste did not land" failures turned
-out to be nothing but a locked screen.
-
-## DevTools bridge
-
-**Chrome ignores `PostMessage` input.** Unlike LINE's Qt window, the DevTools and
-extension windows only respond to real input, which needs the foreground.
-
-**Misdirected keystrokes are dangerous in a browser.** If focus did not move,
-`Ctrl+L`, `Ctrl+V`, `Enter` means "address bar, paste, navigate".
-`Invoke-DevToolsJS` refuses to type unless DevTools really is in the foreground.
-
-**The foreground is not enough - Console must be the active panel.** DevTools was
-in front but showing Elements: the paste did nothing and `Enter` opened the
-selected node's `class` attribute for editing. A second call would have pasted
-over that attribute and committed it, rewriting the live page. The bridge threw
-"Console never ran the code" as designed. When it does, capture the DevTools
-window before retrying; if it is not on Console, press Escape (cancels an
-attribute edit without changes) and have the user switch back. Seen 2026-09-22.
-
-**A paste can land while its Enter goes elsewhere.** On 2026-09-30 the code reached
-the console prompt, but DevTools' "What's new" drawer opened by itself (after a
-Chrome update) between the paste and the Enter and took focus, and DevTools was no
-longer in front a moment later. The unrun code then sits in the prompt, and the
-next paste is appended to it: the old code runs first, and its `copy()` result
-looks like the new call's answer. After this error, have the user close the drawer
-and clear the prompt (click it, Ctrl+A, Delete). Do not send Ctrl+A / Delete
-yourself: if the Elements panel has focus instead, Delete removes the selected DOM
-node from the live page.
-
-**The bridge owns the clipboard.** Every `Invoke-DevToolsJS` call replaces it,
-first with the wrapped code and then with the result. Scripts put on the clipboard
-for the user to paste were overwritten by a later bridge call, and the user pasted
-a JSON result instead (2026-09-30). Make `Set-Clipboard` the last action before
-asking the user to paste, and make no bridge call until they answer. Afterwards
-check what actually loaded (`typeof LINESEND.chatId`), not that they said so.
-
-**Focus must be in the console prompt, not just on the Console panel.** After the
-user clicked the "Clear console" button, focus stayed on that button: the paste
-went nowhere and Enter pressed the button again (2026-10-01). The capture shows an
-empty console with a ring around the button. Ask the user to click the prompt line.
-
-**While the bridge runs, the extension page is hidden.** DevTools is in front, so
-`document.visibilityState` is `hidden`. Reading and sending in the open chat still
-work, and so does opening another chat from a script - but a chat that was never
-opened since the page loaded then shows an empty message list (2026-10-01: zero
-rows next to a preview of "1"). It is not an extractor bug: the user opens that
-chat once by hand and it works from then on. A page reload resets this, and also
-removes the pasted scripts.
-
-**A new DevTools window starts from nothing.** When the user closes DevTools and
-opens it again, `allow pasting` has to be typed again and `extract-dom.js` /
-`send-dom.js` pasted again. The tell is an empty console; until then every bridge
-call fails with "Console never ran the code", because Chrome refuses the paste.
-
-**A stale clipboard looks like success.** Scripts that `copy()` their result leave
-the previous result on the clipboard when they never ran. `Invoke-DevToolsJS`
-checks the clipboard changed away from what it pasted; when doing it by hand,
-compare hashes between runs.
-
-**Large pastes are the unreliable part.** A 10 KB paste repeatedly failed to land
-while short expressions went through; a 3.6 KB single-line expression did work
-(2026-09-30). Load `extract-dom.js` and `send-dom.js` once (by hand is fine) and
-drive them with short calls.
-
-**`allow pasting`** must be typed once per DevTools session before Chrome accepts a
-paste into the console.
-
-**Claude in Chrome cannot open `chrome-extension://` pages**, and a Chrome extension
-cannot script another extension's pages anyway. Launching Chrome with
-`--remote-debugging-port` is refused by Chrome 136+ for the default profile and is
-also blocked in this harness. The DevTools console on the user's own window is the
-way in.
-
-**The console keeps definitions between pastes.** `extract-dom.js` assigns
-`globalThis.LINEX` (and `send-dom.js` `globalThis.LINESEND`) so re-pasting a newer
-version replaces the old one instead of throwing "already declared". A timer does
-not go away with its object, though: `send-dom.js` stops the previous relay page
-side before replacing it, or two pollers would share one queue.
+When the session is locked, the foreground window belongs to `LockApp`.
+Measured with the old PowerShell flow: `PostMessage` input and `PrintWindow` work,
+while `SetForegroundWindow` and real input do not. UIA reading while locked has
+not been tested.
 
 ## Encoding
 
-**Window titles need the Unicode API.** A C# `DllImport` without
-`CharSet=CharSet.Unicode` binds `GetWindowTextA`. On a machine whose non-Unicode
-code page is 1252, every CJK character comes back as `?`, and comparing a window
-title to a contact name silently never matches. This was first misdiagnosed as a
-timing problem.
+**Python here prints cp1252 by default.** `line_uia.py` reconfigures its own
+stdout. Other scripts that print CJK need `PYTHONIOENCODING=utf-8`.
 
-**PowerShell 5.1 reads BOM-less files as ANSI.** `Get-Content -Raw` on a UTF-8 file
-without a BOM mangles CJK. When `extract-dom.js` was pasted that way, its
-`'貼圖'` / `'圖片'` literals turned into mojibake and every sticker and image was
-reported as `unknown` (the tell: `…` showed up as `â€¦` in the console). Use
-`[IO.File]::ReadAllText($p, [Text.Encoding]::UTF8)`. The `.ps1` files in this skill
-are kept pure ASCII so dot-sourcing them never has this problem.
+**curl.exe reads its command line in the ANSI code page** (Big5 here), so CJK
+arguments arrive mangled. Pass text to Python on stdin through a quoted heredoc.
 
-**Python on this machine prints with cp1252 by default.** Set
-`PYTHONIOENCODING=utf-8` before printing anything with CJK in it.
+**PowerShell 5.1 reads BOM-less UTF-8 as ANSI.** Read files with
+`[IO.File]::ReadAllText($p, [Text.Encoding]::UTF8)`.
 
-**curl.exe reads its command line in the ANSI code page.** From Git Bash,
-`curl --data-binary '{"text":"你好"}'` sent Big5 bytes (`0xA7 0x41` for 你), and a
-UTF-8 JSON server rejected the body. Python gets its arguments as Unicode, so post
-CJK from Python (`relay.py queue`), with the JSON `ensure_ascii`-escaped, or from a
-file written as UTF-8.
-
-**`grep -P` does not work in this Git Bash locale** and fails quietly behind
-`|| echo 0`. Use Python for anything involving non-ASCII.
+**`grep -P` does not work in this Git Bash locale.** Use Python for anything
+involving non-ASCII.
 
 ## Coordinates and DPI
 
-**Call `SetProcessDPIAware()` before reading any rectangle.** Without it, the display
-scaling (150% here) shrinks every rect and clicks land in the wrong place. The
-lookup functions do it; hard-coded rects read in one process and reused in another
-are the trap.
+**Importing `uiautomation` makes the process per-monitor DPI aware**, so UIA
+rectangles and Win32 coordinates are both physical pixels (display scaling is
+150% here). Mixing in coordinates read by a process that is not DPI aware puts
+clicks in the wrong place.
 
-**Button messages take client coordinates; `WM_MOUSEWHEEL` takes screen
-coordinates.**
+**Click messages take client coordinates, `WM_MOUSEWHEEL` takes screen
+coordinates.** On two monitors, screen coordinates can be negative. Pack them with
+`& 0xFFFF`, never `<<` on a raw negative number.
 
-**`SW_RESTORE` can move a window.** Re-read its rect after restoring.
+**`uiautomation` logs failed searches to stdout and to `@AutomationLog.txt` in
+the working directory.** One appeared in the repository root, with a window class
+in it. Its stdout lines would also break the JSON lines a Monitor parses.
+`line_uia.py` sends the logger to stderr, turns its file off, and cuts the search
+timeout to 2 s. Do the same in any new script that imports the package.
 
-**Known layout offsets** (default sizes, DPI-aware pixels):
-
-| Where | Offset |
-| --- | --- |
-| Chat-list search box (546px-wide main window) | (295, 123) |
-| First search result row | (300, ~250) |
-| Pop-out message box | (200, H - 151) |
-| Pop-out `...` menu button | (531, 87) |
-| "Save chat" in a 1:1 chat's 285x669 menu | y = 403 |
-| "Save chat" in Keep Memo's 285x393 menu | y = 208 |
-| Message context menu (176x365): Reply / Copy / Unsend | y = 45 / 86 / 168 |
-| Unsend confirm dialog (420x381): plain "Unsend" | (210, 256) |
-
-When a window is a different size, capture it once and measure instead of guessing.
+**`uiautomation`'s own searches start from the desktop root.** They miss windows on
+other virtual desktops, and they wait 10 s before raising `LookupError` when an
+element is gone. Find windows with `find_window` (enumeration), and catch
+`LookupError` in long-running loops.

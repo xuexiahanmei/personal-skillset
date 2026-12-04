@@ -5,9 +5,7 @@ exports/
 private/
 screenshots/
 *.jsonl
-line-dom-dump*.json
-relay.log
-relay.token
+line-watch*.json
 
 # Dependencies and caches
 node_modules/

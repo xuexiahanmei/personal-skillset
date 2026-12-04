@@ -1,44 +1,28 @@
 # LINE "Save chat" export
 
-LINE desktop's `...` menu -> **Save chat** writes the whole conversation as text.
-`Export-LineChat` drives it; `parse_export.py` turns the file into JSONL. Use it for
-complete history as exact text when reply quotes do not matter - it is also the
-ground truth to check anything else against.
+LINE desktop's `...` menu -> **Save chat** writes a whole conversation as text, and
+`parse_export.py` turns that file into JSONL. Use it as ground truth to check
+something against, or for a very long chat that `line_uia.py load` would have to
+scroll through for minutes.
 
-It needs the desktop app, so ask the user first (SKILL.md: Chrome is the default).
-For a JSON file of the chat, `LINEX.loadAll({ copy: false })` in the extension may
-be enough.
-
-`$private` is any folder outside a repository (the session scratchpad will do).
-
-```powershell
-. "$SkillDir\scripts\line-bridge.ps1"
-$chat = Open-LineChatByName -Name "王小明"
-Export-LineChat -Win $chat -Path "$private\wang.txt"          # 1:1 chat
-Export-LineChat -Win $chat -Path "$private\memo.txt" -MenuItemY 208   # Keep Memo menu
-```
+**The user saves the file themselves.** Opening the menu and the Save As dialog
+needs the chat window active, so automating it takes focus. That is against this
+skill's rule, which is why the old PowerShell automation was removed. Ask the user
+to do `...` -> Save chat and tell you the path. Keep exports out of any repository:
+they are private conversations.
 
 ```bash
-python scripts/parse_export.py "$private/wang.txt"            # -> wang.jsonl + summary
-python scripts/parse_export.py "$private/wang.txt" --sender "王小明" --sender "李小華"
+python scripts/parse_export.py "$PRIVATE/wang.txt"            # -> wang.jsonl + summary
+python scripts/parse_export.py "$PRIVATE/wang.txt" --sender "王小明" --sender "李小華"
 ```
 
-Keep exports out of any repository - they are the user's private conversations.
-
-## Cost of running it
-
-About ten seconds, and opening the menu needs the chat window active (Qt will not
-raise a popup for an inactive window), so it is the one step that takes focus and
-it does not work while the session is locked. The file itself is small: a
-two-year, 1019-message chat was 40 KB. Exporting often is cheap in space; it is the
-interruption that makes it a poor real-time mechanism.
-
-The same export repeated produced byte-identical files.
+The same export repeated gave byte-identical files. A two-year chat of 1019
+messages was 40 KB.
 
 ## Format
 
-UTF-8, no BOM, CRLF line endings, fields separated by a plain **space** (the phone
-export uses the same layout - it is not tab-separated here).
+UTF-8 without a BOM, CRLF line endings, and fields separated by a plain **space**.
+The phone export uses the same layout; neither is tab-separated.
 
 ```
 2024.09.18 Wednesday          date header
@@ -47,8 +31,8 @@ export uses the same layout - it is not tab-separated here).
 15:50 Message unsent.         unsent message - no sender field at all
 ```
 
-A display name can contain spaces, so the sender is not "the first token":
-`parse_export.py` learns the set of senders from the whole file first and matches
+A display name can contain spaces, so the sender is not "the first token".
+`parse_export.py` learns the set of senders from the whole file first, then matches
 the longest known name at the start of each line.
 
 | Content | Appears as |
@@ -63,27 +47,25 @@ the longest known name at the start of each line.
 
 ## What it drops
 
-- **Reply quotes - confirmed three ways.** A reply is written as an ordinary line
-  with nothing pointing at what it answered. Tested by sending `TEST_A`, `TEST_B`,
-  then a reply to `TEST_A` in Keep Memo and exporting: `TEST_A` appeared once (the
-  original) and the reply was a bare line. The phone export does the same (2844
-  messages, no reply marker), and right-click -> Copy on a reply copies only the body.
-- Emoji reactions (the extension DOM has them - `extension-dom.md`).
-- Read receipts, and time finer than the minute.
-
-For replies, read the Chrome extension's DOM instead (`extension-dom.md`).
+- **Reply quotes**, confirmed three ways. A reply is written as a plain line with
+  nothing pointing at what it answered. The phone export does the same, and
+  right-click -> Copy on a reply copies only the body. The UIA tree does carry
+  them (`uia-tree.md`).
+- Reactions, which the UIA tree does not carry either.
+- Read receipts, and anything finer than the minute.
 
 ## Dead ends - do not re-investigate
 
-- **The local database** `%LOCALAPPDATA%\LINE\Data\db\<id>.edb` (hundreds of MB,
-  with `-wal`/`-shm`) is SQLCipher-encrypted: its header is not `SQLite format 3`.
-  Reading it means pulling the key out of LINE.exe's memory.
-- **UI Automation** on the Qt window exposes ~78 elements, none with a name, and the
-  Text/Value patterns they advertise return nothing.
-- **Network capture**: certificate pinning, and chats are end-to-end encrypted
+- **The local database** `%LOCALAPPDATA%\LINE\Data\db\<id>.edb` is
+  SQLCipher-encrypted: its header is not `SQLite format 3`. Reading it would mean
+  pulling the key out of LINE.exe's memory.
+- **Network capture**: certificates are pinned, and chats are end-to-end encrypted
   (Letter Sealing).
-- **The Chrome extension's storage** (IndexedDB ~39 KB) holds no message history.
-- **Windows notification DB** (`%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`)
-  is plain SQLite and LINE toasts carry sender + text, but muted chats never notify,
-  rows vanish when a toast is dismissed, and there are no quotes. A secondary signal
-  at best.
+- **Windows notification DB** (`wpndatabase.db`) is plain SQLite with sender and
+  text. But muted chats never notify, rows vanish when a toast is dismissed, and
+  there are no quotes.
+- **The LINE Chrome extension** is being discontinued. Its DOM bridge was removed
+  from this skill.
+
+(UI Automation used to be on this list: before 26.x the tree had no names. It is
+now the main way in.)

@@ -4,7 +4,7 @@
 
 | Skill | 做什麼 |
 | --- | --- |
-| [`line-bridge`](line-bridge/SKILL.md) | 讀取、回覆、自動回覆、匯出、即時監看 LINE 聊天(預設用 LINE Chrome 擴充功能,桌面版只在同意後備用) |
+| [`line-bridge`](line-bridge/SKILL.md) | 讀取、回覆、自動回覆、即時監看 LINE 聊天(LINE 桌面版的無障礙 UI Automation,像螢幕閱讀器一樣讀精確文字;送出不搶焦點,可跨螢幕與虛擬桌面;需 `pip install uiautomation`) |
 | [`discord-bridge`](discord-bridge/SKILL.md) | 讀取、回覆、即時監看 Discord(瀏覽器上自己已登入的分頁) |
 | [`cloned-voice`](cloned-voice/SKILL.md) | 用複製的聲音把文字念出來(WSL 裡的 VoxCPM2 服務,平靜/爆音兩種語氣) |
 | [`speech-to-text`](speech-to-text/SKILL.md) | 錄音、影片轉逐字稿與字幕,可標出誰在說話,也可只留靠近麥克風的人、濾掉背景聊天(本機 Whisper large-v3 + 說話者分辨,不上傳;執行環境在 `C:\dev-workspace\tools\speech-to-text`) |

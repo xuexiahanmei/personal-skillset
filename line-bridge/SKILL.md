@@ -33,10 +33,11 @@ Keep them in the scratchpad, never in a repository.
 - LINE must be running and logged in, with its windows open. Minimized, on
   another monitor or on another virtual desktop is fine. **Closed to the tray** is
   not: hidden windows cannot be read, so ask the user to open LINE.
-- The user does not need to be at the screen. With their session disconnected
-  (switched away), reading, sending and `shot` all worked. During a lock, one
-  send failed safely: nothing typed reached the box, so nothing was sent
-  (`references/gotchas.md`, Away from the screen).
+- The user does not need to be at the screen. After "Switch user" (their
+  session disconnected), reading, sending and `shot` all worked. During the
+  switch itself, one send failed safely: nothing typed reached the box, so
+  nothing was sent. A Win+L lock is untested (`references/gotchas.md`, Away
+  from the screen).
 - The formats assume LINE's English UI (`Read`, `Photos`, English dates). If
   `read` puts every message in `system`, the UI language or LINE's format
   changed: run `tree NAME` and compare with `references/uia-tree.md`.

@@ -130,16 +130,19 @@ sender. Save names as JSON.
 
 ## Away from the screen: disconnected or locked
 
-**Disconnected works.** On 2026-12-05 the user's session was disconnected from
-the console (another session was on it), with LINE's windows still open in it.
-UIA reads, `send` (posted click, `WM_CHAR`, Enter, bubble confirmed) and `shot`
-(PrintWindow, a normal picture) all worked.
+**Switched away (disconnected) works.** On 2026-12-05 the user chose "Switch
+user", which disconnected their session from the console and gave the console to
+a new session showing the sign-in screen. LINE's windows stayed open in the
+disconnected session. UIA reads, `send` (posted click, `WM_CHAR`, Enter, bubble
+confirmed) and `shot` (PrintWindow, a normal picture) all worked.
 
-**Locked is not settled.** The one lock lasted about 16 seconds, too short for a
-clean test. Reads worked during it. One `send`
-failed: the typed text never reached the box, so `stage` refused, and nothing
-was sent. Whether that was the lock or the switch of sessions is unknown. The
-old PowerShell flow had posted input and PrintWindow working while locked. Check
+**During the switch, a send failed safely.** In the seconds while the session
+was being switched away, reads worked, but the typed text never reached the
+box: `stage` refused, and nothing was sent. Once the session was disconnected,
+the same send went through.
+
+**Locked (Win+L) has not been tested**: the user's Win+L did nothing. The old
+PowerShell flow had posted input and PrintWindow working while locked. Check
 `send`'s result as always, and do not promise the user it works while locked.
 
 **Do not detect the lock from the input desktop.** The lock screen (`LockApp`)

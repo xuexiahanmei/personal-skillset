@@ -29,6 +29,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 import wave
@@ -283,8 +284,34 @@ def cut_to_wav(src, dst, seconds):
     return n / rate
 
 
-def download_audio(vid, item, out_dir, first=None):
-    """Save the audio of one video. Returns the path to transcribe."""
+WIN_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+
+
+def title_stem(vid, item, out_dir, max_len=50):
+    """File name stem from the video's title, e.g. 美股昨夜血洗芯片！下周三天定全年.
+
+    Hashtags go, characters Windows refuses become spaces, at most max_len
+    characters. No usable title gives douyin_<id>. If another video already
+    uses the stem in out_dir (its .info.json has a different id), the last 6
+    digits of this id are appended. The same video run again keeps its stem.
+    """
+    title = re.sub(r"#\S+", " ", item.get("desc") or "")
+    title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", title)
+    title = re.sub(r"\s+", " ", title).strip(" .")[:max_len].rstrip(" .")
+    if not title or title.upper() in WIN_RESERVED:
+        return f"douyin_{vid}"
+    try:
+        other = json.loads((out_dir / f"{title}.info.json").read_text(encoding="utf-8")).get("id")
+        if other != vid:
+            return f"{title}_{vid[-6:]}"
+    except (OSError, ValueError):
+        pass
+    return title
+
+
+def download_audio(vid, item, out_dir, first=None, stem=None):
+    """Save the audio of one video as <stem>.m4a (or _firstNs.wav). Returns the path to transcribe."""
+    stem = stem or f"douyin_{vid}"
     if item.get("images") and not (item.get("video") or {}).get("bit_rate_audio"):
         raise RuntimeError(f"{vid} is an image post (图文); there is no speech to transcribe")
     for kind, bps, urls in streams(item):
@@ -293,7 +320,7 @@ def download_audio(vid, item, out_dir, first=None):
         # their own; a progressive mp4 may keep its index at the end.
         partial = first and kind == "audio" and bps
         max_bytes = int(bps / 8 * first * 1.2) + 300_000 if partial else None
-        path = out_dir / (f"douyin_{vid}_head.{ext}" if partial else f"douyin_{vid}.{ext}")
+        path = out_dir / (f"{stem}_head.{ext}" if partial else f"{stem}.{ext}")
         try:
             size = fetch(urls, path, max_bytes)
         except RuntimeError as e:
@@ -302,7 +329,7 @@ def download_audio(vid, item, out_dir, first=None):
         log(f"  saved {kind}: {path} ({size / 1e6:.1f} MB)")
         if not first:
             return path
-        wav = out_dir / f"douyin_{vid}_first{int(first)}s.wav"
+        wav = out_dir / f"{stem}_first{int(first)}s.wav"
         got = cut_to_wav(path, wav, first)
         if partial:
             path.unlink(missing_ok=True)
@@ -320,20 +347,40 @@ def stt_script():
     return Path.home() / ".claude" / "skills" / "speech-to-text" / "scripts" / "transcribe.py"
 
 
+def transcript_suffix(args):
+    """Labelled runs get their own names, so they never overwrite the plain transcript."""
+    if getattr(args, "speakers", None):
+        return "_speakers"
+    if getattr(args, "keep_loud", None):
+        return "_keep-loud"
+    return ""
+
+
 def transcribe(path, args):
+    """Transcribe path into <stem><suffix>.txt/.srt/.json beside it. Returns the paths."""
     script = stt_script()
     if not STT_PYTHON.exists() or not script.exists():
         raise RuntimeError(f"speech-to-text is not installed (looked for {STT_PYTHON} and {script})")
-    cmd = [str(STT_PYTHON), str(script), str(path), "--out-dir", str(path.parent)]
-    for opt in ("speakers", "keep_loud", "prompt", "language"):
-        val = getattr(args, opt)
-        if val is not None:
-            cmd += [f"--{opt.replace('_', '-')}", str(val)]
-    log(f"  transcribing {path.name} ...")
-    r = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, encoding="utf-8")
-    if r.returncode:
-        raise RuntimeError(f"transcribe.py exited with {r.returncode}")
-    return [line.strip() for line in r.stdout.splitlines() if line.strip()]
+    out_dir, suffix = path.parent, transcript_suffix(args)
+    # transcribe.py names its files after the input; it writes into a scratch
+    # folder on the same drive and the results are renamed from there.
+    with tempfile.TemporaryDirectory(dir=out_dir, prefix=".transcribe-") as tmp:
+        cmd = [str(STT_PYTHON), str(script), str(path), "--out-dir", tmp]
+        for opt in ("speakers", "keep_loud", "prompt", "language"):
+            val = getattr(args, opt)
+            if val is not None:
+                cmd += [f"--{opt.replace('_', '-')}", str(val)]
+        log(f"  transcribing {path.name} ...")
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+        if r.returncode:
+            raise RuntimeError(f"transcribe.py exited with {r.returncode}")
+        moved = []
+        for line in filter(None, (s.strip() for s in r.stdout.splitlines())):
+            src = Path(line)
+            dest = out_dir / f"{path.stem}{suffix}{src.suffix}"
+            os.replace(src, dest)
+            moved.append(str(dest))
+    return moved
 
 
 # ---------------------------------------------------------------- main
@@ -385,12 +432,13 @@ def main():
     args.out_dir.mkdir(parents=True, exist_ok=True)
     for vid in [v for v in ids if v in details]:
         info = summary(vid, details[vid])
-        log(f"{vid}: {info['author']} | {info['desc']} | {info['duration_s']} s")
-        (args.out_dir / f"douyin_{vid}.info.json").write_text(
+        stem = title_stem(vid, details[vid], args.out_dir)
+        log(f"{vid}: {info['author']} | {info['desc']} | {info['duration_s']} s -> {stem}")
+        (args.out_dir / f"{stem}.info.json").write_text(
             json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
         try:
             try:
-                path = download_audio(vid, details[vid], args.out_dir, args.first)
+                path = download_audio(vid, details[vid], args.out_dir, args.first, stem)
             except RuntimeError:
                 if vid not in from_cache:
                     raise
@@ -399,7 +447,7 @@ def main():
                 if vid not in fresh:
                     raise
                 details.update(fresh)
-                path = download_audio(vid, details[vid], args.out_dir, args.first)
+                path = download_audio(vid, details[vid], args.out_dir, args.first, stem)
             results[vid] = {**info, "audio": str(path)}
         except RuntimeError as e:
             log(f"  FAILED: {e}")

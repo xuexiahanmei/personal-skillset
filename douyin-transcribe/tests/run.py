@@ -91,6 +91,36 @@ try:
 except RuntimeError as e:
     check("image post raises", "image post" in str(e), True)
 
+# ---- title_stem: file names from the title
+def stem(desc, out_dir=Path(tempfile.gettempdir()) / "no-such-douyin-dir", vid=VID):
+    return douyin.title_stem(vid, {"desc": desc}, out_dir)
+
+
+check("hashtags dropped", stem("美股昨夜大跌！下周怎么走 #美股 #财经"), "美股昨夜大跌！下周怎么走")
+check("stuck hashtags dropped", stem("做猎头不简单 #内容太过真实 #找工作#创作灵感"), "做猎头不简单")
+check("windows-illegal characters", stem('A/B: "测试"? <好> | 吗*'), "A B 测试 好 吗")
+check("trailing dots and spaces", stem("标题... "), "标题")
+check("length cap", len(stem("长" * 80)), 50)
+check("only hashtags", stem("#话题 #另一个"), f"douyin_{VID}")
+check("no title", stem(None), f"douyin_{VID}")
+check("reserved name", stem("con"), f"douyin_{VID}")
+with tempfile.TemporaryDirectory() as tmp:
+    (Path(tmp) / "同名标题.info.json").write_text('{"id": "7000000000000999999"}', encoding="utf-8")
+    check("other video with the same title", stem("同名标题", Path(tmp)), f"同名标题_{VID[-6:]}")
+    check("same video again keeps the name", stem("同名标题", Path(tmp), "7000000000000999999"), "同名标题")
+
+
+class Args:
+    speakers = keep_loud = None
+
+
+a = Args()
+check("plain transcript suffix", douyin.transcript_suffix(a), "")
+a.speakers = "2"
+check("speakers suffix", douyin.transcript_suffix(a), "_speakers")
+a.speakers, a.keep_loud = None, "2"
+check("keep-loud suffix", douyin.transcript_suffix(a), "_keep-loud")
+
 # ---- cut_to_wav: 5 s of tone in, first 2 s out as 16 kHz mono
 with tempfile.TemporaryDirectory() as tmp:
     src, dst = Path(tmp) / "tone.wav", Path(tmp) / "cut.wav"

@@ -28,6 +28,25 @@ Several links in one call are fetched one after another. stdout is a JSON list w
 video, `id`, `url`, `author`, `desc`, `duration_s`, `audio` and `transcripts` (the file
 paths), or `error`. Progress goes to stderr. The exit code is 1 if any video failed.
 
+## Files
+
+Named after the video's title, as the user asked, so they can be found by eye:
+
+```
+美股昨夜血洗芯片！下周三天定全年.info.json      id, url, author, title, length
+美股昨夜血洗芯片！下周三天定全年.m4a            the audio (kept: re-transcribing costs no page visit)
+美股昨夜血洗芯片！下周三天定全年.txt/.srt/.json the transcript
+美股昨夜血洗芯片！下周三天定全年_speakers.*     the same with --speakers (_keep-loud.* with --keep-loud)
+美股昨夜血洗芯片！下周三天定全年_first60s.*     a --first 60 test (audio as .wav)
+```
+
+`title_stem()` drops hashtags, turns characters Windows refuses (`<>:"/\|?*`) into
+spaces and keeps 50 characters. No usable title gives `douyin_<id>`. A different video
+with the same title gets the last 6 digits of its id appended; the same video run again
+keeps its name and overwrites its files. A labelled run never overwrites the plain
+transcript: transcribe.py writes into a scratch folder and the results are renamed.
+The video id is always in `.info.json`.
+
 ## Running it
 
 - **Start with a short test when the user asks for one** (先測一分鐘): `--first 60`

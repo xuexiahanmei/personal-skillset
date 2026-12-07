@@ -9,11 +9,15 @@
   quietly in between, as if from across the room, and checks that --keep-loud 2
   drops that voice and keeps the four lines. About a minute once the model is on disk.
 
+.PARAMETER Root
+  Folder that holds venv\. Defaults to the skill folder, the one above tests\, so the
+  script works wherever the repo is checked out. Pass it only if the venv lives elsewhere.
+
 .EXAMPLE
   .\tests\selftest.ps1
   .\tests\selftest.ps1 -Root D:\speech-to-text
 #>
-param([string]$Root = 'C:\dev-workspace\tools\speech-to-text')
+param([string]$Root = (Split-Path -Parent $PSScriptRoot))
 
 $ErrorActionPreference = 'Stop'
 $py = Join-Path $Root 'venv\Scripts\python.exe'

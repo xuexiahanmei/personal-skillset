@@ -23,6 +23,9 @@ THREADS = os.cpu_count() or 4
 WHISPER_DIR = "whisper-large-v3"
 SEG_MODEL = Path("diar") / "sherpa-onnx-pyannote-segmentation-3-0" / "model.onnx"
 EMB_MODEL = Path("diar") / "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
+RECHECK_MIN = 0.8  # seconds; a shorter line carries too little voice for a voiceprint
+ANCHOR_MIN = 1.5  # seconds; lines this long define what each speaker sounds like
+RECHECK_MARGIN = 0.3  # cosine; how much closer to another voice a line must be to move
 # Without a prompt Whisper drops punctuation and guesses at script and homophones. The prompt
 # must read like transcript, not describe it: "以下是一段錄音逐字稿" got echoed back on a loop.
 ZH_PROMPT = "嗯，好的。那我們開始吧。"
@@ -168,8 +171,52 @@ def label(segments, turns):
     return lines
 
 
+def recheck(audio, lines, models, margin):
+    """Move a line to another speaker when its own voiceprint clearly says so.
+
+    The speaker model labels short windows, and label() maps them onto Whisper's words, so a
+    line next to a turn change can land on the wrong person however clear the voice. Each
+    speaker's voice is the mean voiceprint of their lines of ANCHOR_MIN seconds or more; a line
+    of RECHECK_MIN or more moves when it is at least `margin` (cosine) closer to another voice.
+    Returns [(line, old speaker id)] for the lines it moved."""
+    import numpy as np
+    import sherpa_onnx
+
+    ext = sherpa_onnx.SpeakerEmbeddingExtractor(
+        sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(Path(models) / EMB_MODEL), num_threads=THREADS))
+    prints = {}
+    for i, ln in enumerate(lines):
+        if ln["end"] - ln["start"] < RECHECK_MIN:
+            continue
+        s = ext.create_stream()
+        s.accept_waveform(SR, audio[int(ln["start"] * SR):int(ln["end"] * SR)])
+        s.input_finished()
+        if ext.is_ready(s):
+            v = np.array(ext.compute(s))
+            prints[i] = v / np.linalg.norm(v)
+    voices = {}
+    for spk in {ln["speaker"] for ln in lines}:
+        anchors = [v for i, v in prints.items()
+                   if lines[i]["speaker"] == spk and lines[i]["end"] - lines[i]["start"] >= ANCHOR_MIN]
+        if len(anchors) < 3:
+            log(f"  voiceprint recheck skipped: a speaker has {len(anchors)} lines of {ANCHOR_MIN} s or more")
+            return []
+        c = np.mean(anchors, axis=0)
+        voices[spk] = c / np.linalg.norm(c)
+    moved = []
+    for i, v in prints.items():
+        ln = lines[i]
+        score = {spk: float(v @ c) for spk, c in voices.items()}
+        best = max(score, key=score.get)
+        if best != ln["speaker"] and score[best] - score[ln["speaker"]] >= margin:
+            moved.append((ln, ln["speaker"]))
+            ln["speaker"] = best
+    log(f"  voiceprint recheck: {len(prints)} lines of {RECHECK_MIN} s or more, moved {len(moved)}")
+    return moved
+
+
 def name_speakers(lines):
-    """Rename speaker ids to A, B, ... in order of first appearance."""
+    """Rename speaker ids to A, B, ... in order of first appearance; returns the id -> name map."""
     names = {}
     for ln in lines:
         if ln.get("speaker") is None:
@@ -178,7 +225,7 @@ def name_speakers(lines):
             i = len(names)
             names[ln["speaker"]] = chr(ord("A") + i) if i < 26 else f"S{i + 1}"
         ln["speaker"] = names[ln["speaker"]]
-    return lines
+    return names
 
 
 def level_db(audio, a, b):
@@ -294,6 +341,9 @@ def main():
     ap.add_argument("--loud-margin", type=float, default=18.0, metavar="DB", help="with --keep-loud, "
                     "drop lines more than this many dB below the loud speech (default 18; lower drops more)")
     ap.add_argument("--threshold", type=float, default=0.5, help="clustering threshold for --speakers auto")
+    ap.add_argument("--recheck-margin", type=float, default=RECHECK_MARGIN, metavar="COS", help="after labelling, "
+                    f"move a line of {RECHECK_MIN} s or more to the speaker whose voice it matches better by at "
+                    f"least this much cosine similarity (default {RECHECK_MARGIN}; 0 turns the recheck off)")
     ap.add_argument("--out-dir", help="where to write results (default: next to the input)")
     ap.add_argument("--formats", default="txt,srt,json", help="comma list of txt, srt, json")
     args = ap.parse_args()
@@ -340,7 +390,12 @@ def main():
     if cut is not None:
         lines = drop_quiet(audio, lines, cut)
         log(f"  kept {len(lines)} lines at or above {cut:.1f} dBFS")
-    name_speakers(lines)
+    moved = []
+    if args.recheck_margin > 0 and lines and lines[0].get("speaker") is not None:
+        moved = recheck(audio, lines, args.models, args.recheck_margin)
+    names = name_speakers(lines)
+    for ln, old in moved:
+        log(f"  moved [{clock(ln['start'])}] {names.get(old, '?')} -> {ln['speaker']}  {ln['text']}")
 
     for p in write(lines, out_dir, src.stem, set(args.formats.split(","))):
         print(p)

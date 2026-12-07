@@ -13,13 +13,17 @@ voice message.
 | | |
 | --- | --- |
 | Entry point | `scripts/transcribe.py` in this skill |
-| Python | `C:\dev-workspace\tools\speech-to-text\venv\Scripts\python.exe` - this venv, never the system Python |
-| Models | `C:\dev-workspace\tools\speech-to-text\models` (3 GB), found automatically beside the venv |
+| Python | `<this skill's directory>\venv\Scripts\python.exe` - this venv, never the system Python. Git-ignored |
+| Models | `<this skill's directory>\models` (3 GB, git-ignored), found automatically beside the venv |
+
+`<this skill's directory>` is the folder that holds this SKILL.md. The venv and the models
+sit inside it, so moving or re-cloning the repo needs no path edits here; only the venv and
+models have to be rebuilt (`references/INSTALL.md`) or copied along.
 
 ## Running it
 
 ```powershell
-& "C:\dev-workspace\tools\speech-to-text\venv\Scripts\python.exe" "<this skill's directory>\scripts\transcribe.py" "D:\rec\meeting.m4a" --speakers 2
+& "<this skill's directory>\venv\Scripts\python.exe" "<this skill's directory>\scripts\transcribe.py" "D:\rec\meeting.m4a" --speakers 2
 ```
 
 This writes `meeting.txt`, `meeting.srt` and `meeting.json` next to the input (or into
@@ -46,6 +50,7 @@ for any further processing.
 | `--speakers N` | off | Label lines A, B, ... for N people. `auto` guesses the count, badly |
 | `--keep-loud N` | off | Keep only the N people nearest the microphone, labelled A, B, ...; drop background talk. Use instead of `--speakers N` |
 | `--loud-margin DB` | `18` | With `--keep-loud`: drop lines more than this many dB under the loud speech. Lower drops more |
+| `--recheck-margin COS` | `0.3` | With labels: move a line of 0.8 s or more to the speaker whose voiceprint it matches better by this much. `0` turns it off |
 | `--language` | `zh` | `zh`, `en`, `ja`, ..., or `auto` |
 | `--prompt` | a short Chinese phrase for `zh` | Steers wording and spelling. `""` turns it off |
 | `--out-dir` | next to the input | Where the results go |
@@ -61,6 +66,20 @@ for any further processing.
 - Labels are letters in order of first appearance, not names. Map A and B to people only
   from what the user tells you or what the recording itself says (introductions, someone
   addressed by name), and say which mapping you assumed.
+- **Voiceprint recheck.** The speaker model labels short windows that are then mapped onto
+  Whisper's words, so a line next to a turn change can land on the wrong person even when
+  the voice is unmistakable. Afterwards each speaker's voice is taken as the mean voiceprint
+  of their lines of 1.5 s or more, and a line of 0.8 s or more moves when it is at least
+  `--recheck-margin` closer to someone else. stderr logs every `moved [mm:ss] A -> B` line.
+  On two real 12-13 minute office recordings, 0.3 moved 6 and 4 lines out of about 150: the
+  one clear error (a 2.9 s line whose voice matched the other speaker at 0.85 against 0.17)
+  and a few short replies, none of them demonstrably wrong; 0.2 started moving lines from a
+  garbled background stretch. It needs three lines of 1.5 s or more per speaker, else it
+  logs that it skipped.
+- **Judging the labels.** In a meeting most lines are under 0.8 s (嗯, 對, OK, 好: 123 of
+  278 on one recording), and those keep whatever label their neighbours gave them, so a
+  quick exchange reads as one person. That is not the model failing to tell the voices
+  apart: compare lines of 1.5 s or more before concluding the labels are wrong.
 
 ## Background chatter: `--keep-loud N`
 
@@ -122,7 +141,10 @@ restaurant. N is the number of foreground people; it replaces `--speakers N`.
 
 - **One-word replies and fragments at a speaker change get misattributed.** 嗯, 好, 對 and
   the first few characters after someone takes over are often credited to whoever was
-  talking around them. Long turns are reliable. Say so when attribution matters.
+  talking around them; under 0.8 s there is too little voice for the recheck to correct
+  them. Long turns are reliable. Say so when attribution matters.
+- **A quiet third voice that passes `--keep-loud` is credited to one of the N.** Its voiceprint
+  matches neither person well, so the recheck leaves it where it is.
 - **Overlapping speech is not separated**; it all goes to one speaker.
 - **Use this venv and do not upgrade anything in it.** It pins `av==18.1.0`, because av 19
   breaks faster-whisper 1.2.1 (`TypeError: open() got an unexpected keyword argument
@@ -142,7 +164,7 @@ restaurant. N is the number of foreground people; it replaces `--speakers N`.
 
 - `missing ...\models\diar\...`, or Whisper cannot load its model: the models folder is
   missing or incomplete. Run
-  `& "C:\dev-workspace\tools\speech-to-text\venv\Scripts\python.exe" "<this skill's directory>\scripts\fetch_models.py"`,
+  `& "<this skill's directory>\venv\Scripts\python.exe" "<this skill's directory>\scripts\fetch_models.py"`,
   which downloads only what is missing.
 - `TypeError: ... 'metadata_errors'`: av was upgraded. Reinstall `av==18.1.0` into the venv.
 - To check the whole chain, run `tests\selftest.ps1`. In about a minute it transcribes a

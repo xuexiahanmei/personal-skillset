@@ -36,6 +36,9 @@ owns the channel, and that the "Google hasn't verified this app" screen is
 expected (Advanced, then Go to ...). When it finishes, show the channel it
 printed and ask the user to confirm it is the right one.
 
+If the saved sign-in stops working (it lapses every 7 days while the OAuth app
+is in "Testing"), follow [references/reauth.zh-TW.md](references/reauth.zh-TW.md).
+
 ## Uploading
 
 | Option | Meaning | Default |

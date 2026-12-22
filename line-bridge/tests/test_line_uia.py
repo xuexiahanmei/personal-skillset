@@ -344,5 +344,88 @@ class Output(unittest.TestCase):
         self.assertEqual(zlib.decompress(idat), (b'\x00' + b'\xff\x00\x00' * 2) * 2)
 
 
+COM_ERR = L.COMError(-2147220991, '事件無法啟動任何訂閱者', (None, None, None, 0, None))
+
+
+class LineNotAnswering(unittest.TestCase):
+    """What happens when a UIA call fails because LINE does not answer (seen 2026-12-09)."""
+
+    def test_uia_timeouts_on(self):
+        self.assertTrue(L.UIA_TIMEOUTS)          # CUIAutomation8 is on every supported Windows
+
+    def test_com_error_explained(self):
+        why = L.describe_error(COM_ERR)
+        self.assertIn('-2147220991', why)
+        self.assertIn('did not answer', why)
+        self.assertEqual(L.describe_error(L.LineError('x')), 'x')
+
+    def run_main(self, argv, fn):
+        out = []
+        with mock.patch.object(L, 'emit', out.append), mock.patch.object(L, 'RETRY_WAIT', 0), \
+                mock.patch.object(L, 'cmd_read', fn), mock.patch('sys.stderr'):
+            try:
+                L.main(argv)
+                code = 0
+            except SystemExit as e:
+                code = e.code
+        return code, out
+
+    def test_read_retried(self):
+        calls = []
+
+        def flaky(args):
+            calls.append(1)
+            if len(calls) < 3:
+                raise COM_ERR
+            L.emit({'ok': 1})
+        code, out = self.run_main(['read', CHAT], flaky)
+        self.assertEqual((code, out, len(calls)), (0, [{'ok': 1}], 3))
+
+    def test_read_gives_up(self):
+        calls = []
+
+        def broken(args):
+            calls.append(1)
+            raise COM_ERR
+        code, out = self.run_main(['read', CHAT], broken)
+        self.assertEqual((code, len(calls)), (1, L.RETRIES + 1))
+        self.assertIn('did not answer', out[0]['error'])
+
+    def test_read_with_load_not_retried(self):
+        calls = []
+
+        def broken(args):
+            calls.append(1)
+            raise COM_ERR
+        code, _ = self.run_main(['read', CHAT, '--load'], broken)
+        self.assertEqual((code, len(calls)), (1, 1))
+
+    def test_commit_error_after_enter_is_unconfirmed(self):
+        """Enter was pressed: a COM error must read as "maybe sent", never as a plain error."""
+        class Box:
+            reads = 0
+
+            @property
+            def Value(self):
+                Box.reads += 1
+                if Box.reads == 1:
+                    return 'hi'          # the staged-text check before Enter
+                raise COM_ERR
+
+        edit = mock.Mock()
+        edit.GetValuePattern.return_value = Box()
+        with mock.patch.object(L, 'chat_window', lambda *a, **k: mock.Mock()), \
+                mock.patch.object(L, '_check_header', lambda *a: None), \
+                mock.patch.object(L, 'message_box', lambda win: edit), \
+                mock.patch.object(L, 'read_tail', lambda win: []), \
+                mock.patch.object(L, 'post_click', lambda *a: None), \
+                mock.patch.object(L, 'post_key', lambda *a: None), \
+                mock.patch.object(L, 'log_sent', lambda *a: None), \
+                mock.patch.object(L.time, 'sleep', lambda s: None):
+            result = L.commit(CHAT, 'hi', timeout=0.05)
+        self.assertEqual((result['ok'], result['unconfirmed'], result['box']), (False, True, None))
+        self.assertIn('may have been sent', result['why'])
+
+
 if __name__ == '__main__':
     unittest.main()

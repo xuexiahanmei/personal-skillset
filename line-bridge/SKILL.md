@@ -41,6 +41,11 @@ Keep them in the scratchpad, never in a repository.
 - The formats assume LINE's English UI (`Read`, `Photos`, English dates). If
   `read` puts every message in `system`, the UI language or LINE's format
   changed: run `tree NAME` and compare with `references/uia-tree.md`.
+- An error that says "LINE did not answer UI Automation (COM error ...)" means
+  LINE was busy. A UIA call gives up after about 10 s, and `chats` / `read`
+  retry by themselves first. Wait a little and run it again. Do not start a
+  second copy while one is still running: it only waits behind the first
+  (`references/gotchas.md`, Reading).
 
 **A chat is read from its own pop-out window.** If none is open, the tool opens it
 from the chat list. That marks its messages read, and LINE brings the new window

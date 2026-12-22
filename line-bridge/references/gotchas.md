@@ -128,6 +128,20 @@ aims at the middle-left of the list.
 one name per line was split into fragments, and they looked like messages with no
 sender. Save names as JSON.
 
+**A busy LINE used to hang a command for minutes.** On 2026-12-09 a `read` gave no
+output for several minutes, then failed with COM error `-2147220991`
+(`EVENT_E_ALL_SUBSCRIBERS_FAILED`, "事件無法啟動任何訂閱者"). A second `read`
+started meanwhile hung behind it. A few minutes later the same `read` took
+0.3 s. The window title matched and nothing in the tool was wrong: LINE did not
+answer for a while. The real fault was that uiautomation's `CUIAutomation`
+object has no timeouts: it does not offer `IUIAutomation2`, so each call waits
+as long as the app does. `line_uia.py` now swaps in `CUIAutomation8` at import
+(connection 2 s, transaction 10 s, `UIA_TIMEOUTS` is True when it worked). A
+stuck call now fails in about 10 s. `chats` and `read` (without `--load`) retry
+twice, 2 s apart. If `commit` hits an error after Enter, it reports
+`unconfirmed`, never a plain error, because the message may already be out. Do
+not start a second command while one is hung: it only queues behind it.
+
 ## Away from the screen: disconnected or locked
 
 **Switched away (disconnected) works.** On 2026-12-05 the user chose "Switch
@@ -183,7 +197,9 @@ coordinates.** On two monitors, screen coordinates can be negative. Pack them wi
 the working directory.** One appeared in the repository root, with a window class
 in it. Its stdout lines would also break the JSON lines a Monitor parses.
 `line_uia.py` sends the logger to stderr, turns its file off, and cuts the search
-timeout to 2 s. Do the same in any new script that imports the package.
+timeout to 2 s. Do the same in any new script that imports the package, and
+import `line_uia` (or copy `_use_uia8`) so UIA calls time out (Reading, "A busy
+LINE").
 
 **`uiautomation`'s own searches start from the desktop root.** They miss windows on
 other virtual desktops, and they wait 10 s before raising `LookupError` when an

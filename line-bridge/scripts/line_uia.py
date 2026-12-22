@@ -46,6 +46,33 @@ auto.Logger.Write = staticmethod(lambda log, *a, **k: sys.stderr.write(str(log))
 auto.Logger.SetLogFile('')
 auto.SetGlobalSearchTimeout(2)
 
+
+def _use_uia8(connection_ms=2000, transaction_ms=10000):
+    """Make every UIA call give up when LINE does not answer, instead of waiting forever.
+
+    uiautomation creates the original CUIAutomation object, which has no timeouts:
+    while LINE was busy, one `read` blocked for minutes and then failed with COM
+    error -2147220991 (EVENT_E_ALL_SUBSCRIBERS_FAILED), and a second `read` hung
+    behind it (2026-12-09). CUIAutomation8 has IUIAutomation2's connection and
+    transaction timeouts. uiautomation looks its client object up on every call,
+    so replacing it here covers the whole package. Returns False, keeping the old
+    object, where CUIAutomation8 is missing (before Windows 8).
+    """
+    import comtypes.client
+    from uiautomation import uiautomation as _impl
+    client = _impl._AutomationClient.instance()
+    core = client.UIAutomationCore
+    try:
+        u8 = comtypes.client.CreateObject(core.CUIAutomation8, interface=core.IUIAutomation2)
+        u8.ConnectionTimeout, u8.TransactionTimeout = connection_ms, transaction_ms
+    except (AttributeError, OSError, COMError):
+        return False
+    client.IUIAutomation, client.ViewWalker = u8, u8.RawViewWalker
+    return True
+
+
+UIA_TIMEOUTS = _use_uia8()
+
 MAIN_CLASS = 'AllInOneWindow'
 CHAT_CLASS = 'ChatWindow'
 EDIT_CLASS = 'AutoSuggestTextArea'
@@ -95,6 +122,16 @@ class LineError(RuntimeError):
 # What a UIA call raises when the window or element it reads has gone: uiautomation's
 # own LookupError after its search timeout, or a COM error from a stale element.
 UIA_ERRORS = (LineError, LookupError, COMError)
+
+
+def describe_error(e):
+    """An error for the JSON output; a COM error says that LINE did not answer."""
+    if isinstance(e, COMError):
+        code = e.args[0] if e.args else None
+        return (f'LINE did not answer UI Automation (COM error {code}): it may be busy, or the '
+                f'window or message it was reading has gone. Wait a few seconds and try again; '
+                f'if it keeps failing, check that the chat window is still open.')
+    return str(e) or type(e).__name__
 
 
 # ---------------------------------------------------------------- windows
@@ -572,16 +609,28 @@ def commit(name, text, timeout=8):
     post_click(win, edit)
     log_sent(name, text)                    # before Enter: a watch may see the bubble first
     post_key(win, VK_RETURN)
+    # From here the message may be out. A UIA error must not escape as a plain
+    # error, which reads as "not sent" and invites a resend: keep checking, and
+    # report anything unclear as unconfirmed.
     deadline = time.time() + timeout
-    box = text
+    box, uia_error = text, None
     while time.time() < deadline:
         time.sleep(0.4)
-        box = vp.Value
-        added = added_since(win, before)[0] or []
+        try:
+            box = vp.Value
+            added = added_since(win, before)[0] or []
+        except UIA_ERRORS as e:
+            box, uia_error = None, describe_error(e)
+            continue
         hit = [n for n in added if _body(n) == text]      # own bubbles carry no sender prefix
         if hit and box == '':
             return {'ok': True, 'chat': name, 'text': text,
                     'time': TIME_RE.match(STATUS_RE.sub('', hit[-1])).group('time')}
+    if box is None:
+        return {'ok': False, 'chat': name, 'text': text, 'box': None, 'unconfirmed': True,
+                'why': 'Enter was pressed but LINE stopped answering, so the result could not be '
+                       'checked - it may have been sent; read the chat before sending again. '
+                       + uia_error}
     return {'ok': False, 'chat': name, 'text': text, 'box': box, 'unconfirmed': box == '',
             'why': ('box emptied but no matching bubble seen - it may have been sent; read the chat'
                     if box == '' else 'Enter was not taken - nothing sent')}
@@ -747,8 +796,8 @@ def _text_arg(text):
 
 
 def cmd_chats(args):
-    for row in chat_rows()[:args.n]:
-        emit({'row': row.Name})
+    for name in [row.Name for row in chat_rows()[:args.n]]:     # read all first: safe to retry
+        emit({'row': name})
 
 
 def _is_group(win, name):
@@ -875,6 +924,9 @@ def cmd_tree(args):
         emit({'d': depth, 'type': c.ControlTypeName, 'class': c.ClassName, 'name': c.Name})
 
 
+RETRIES, RETRY_WAIT = 2, 2.0        # read-only commands, on a COM error
+
+
 def main(argv=None):
     sys.stdout.reconfigure(encoding='utf-8')
     sys.stdin.reconfigure(encoding='utf-8')
@@ -935,11 +987,24 @@ def main(argv=None):
     p.set_defaults(fn=cmd_tree)
 
     args = ap.parse_args(argv)
-    try:
-        args.fn(args)
-    except UIA_ERRORS as e:
-        emit({'error': str(e) or type(e).__name__})
-        sys.exit(1)
+    # Commands that only read, and print nothing until they have read everything,
+    # are retried when LINE does not answer for a moment. Nothing that types,
+    # scrolls or prints as it goes is retried.
+    retries = RETRIES if args.fn in (cmd_chats, cmd_read) and not getattr(args, 'load', False) else 0
+    for attempt in range(retries + 1):
+        try:
+            args.fn(args)
+            return
+        except COMError as e:
+            if attempt < retries:
+                sys.stderr.write(f'COM error {e.args[0] if e.args else ""}; retrying\n')
+                time.sleep(RETRY_WAIT)
+                continue
+            emit({'error': describe_error(e)})
+            sys.exit(1)
+        except UIA_ERRORS as e:
+            emit({'error': describe_error(e)})
+            sys.exit(1)
 
 
 if __name__ == '__main__':

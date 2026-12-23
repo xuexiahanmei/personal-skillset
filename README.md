@@ -5,6 +5,7 @@
 | Skill | 做什麼 |
 | --- | --- |
 | [`line-bridge`](line-bridge/SKILL.md) | 讀取、回覆、自動回覆、即時監看 LINE 聊天(LINE 桌面版的無障礙 UI Automation,像螢幕閱讀器一樣讀精確文字;送出不搶焦點,可跨螢幕與虛擬桌面;需 `pip install uiautomation`) |
+| [`wechat-bridge`](wechat-bridge/SKILL.md) | 讀取、回覆、自動回覆、即時監看微信聊天(微信電腦版 4.x 的無障礙 UI Automation 讀精確文字,從頭像在左或右判斷誰發的;最小化也能讀寫;需 `pip install uiautomation`) |
 | [`discord-bridge`](discord-bridge/SKILL.md) | 讀取、回覆、即時監看 Discord(瀏覽器上自己已登入的分頁) |
 | [`cloned-voice`](cloned-voice/SKILL.md) | 用複製的聲音把文字念出來(WSL 裡的 VoxCPM2 服務,平靜/爆音兩種語氣) |
 | [`speech-to-text`](speech-to-text/SKILL.md) | 錄音、影片轉逐字稿與字幕,可標出誰在說話,也可只留靠近麥克風的人、濾掉背景聊天(本機 Whisper large-v3 + 說話者分辨,不上傳;執行環境 `venv/` 與模型 `models/` 放在 `speech-to-text/` 底下,不進 git) |

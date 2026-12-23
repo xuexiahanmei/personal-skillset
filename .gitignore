@@ -6,6 +6,7 @@ private/
 screenshots/
 *.jsonl
 line-watch*.json
+wechat-watch*.json
 
 # Dependencies and caches
 node_modules/
